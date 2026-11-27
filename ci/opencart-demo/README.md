@@ -12,3 +12,10 @@ Pruebas locales: `python3 -m unittest discover -s tests -p 'test_*.py'`. Para ve
 
 
 
+## Estado del candidato descartable
+
+`scripts/install-candidate.py` instala el ZIP verificado en un directorio nuevo y conserva el bloqueo del Jenkinsfile para node02. Lee credenciales JSON por stdin, exige una base vacía y traslada el almacenamiento fuera de `upload/`. Una reejecución de la misma instalación verifica la configuración, la conexión y las asociaciones oficiales sin volver a sembrar. El servidor web debe bloquear `install/` y proteger las configuraciones; este prototipo no configura nginx, PHP-FPM, TLS, la promoción real ni la recuperación.
+
+`scripts/demo-manifest.py` deriva del ZIP oficial los identificadores, asociaciones y conteos; `scripts/verify-demo.php` comprueba el catálogo recién instalado y exige que existan las imágenes referenciadas. En el ZIP oficial 4.1.0.4 faltan `catalog/demo/htc_logo.jpg` y `catalog/demo/hp_logo.jpg`, aunque el SQL las referencia; por eso la comprobación estricta debe fallar hasta resolverlas. `scripts/local-promotion-gate.py` demuestra el bloqueo ante un fallo en un puntero descartable; no es la promoción de producción.
+
+Las pruebas de navegador usan credenciales de prueba desde `TEST_CREDENTIALS_FILE`. Para un servidor descartable limitado a loopback puede usarse `DISPOSABLE_ALLOW_HTTP=1`; el resto requiere HTTPS. El checkout crea un cliente y un pedido de prueba, por lo que debe ejecutarse únicamente sobre una base y correo aislados. La cuenta de prueba no debe usarse como credencial real. Aún faltan el aprovisionamiento y el aislamiento del candidato en Linux, la cobertura restante, promoción y recuperación antes del primer build real.

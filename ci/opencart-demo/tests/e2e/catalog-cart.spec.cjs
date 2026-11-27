@@ -22,7 +22,6 @@ test.afterEach(async () => { expect(errors).toEqual([]); });
 test('search, product image, reload, back and logo navigation', async ({ page }) => {
   await search(page, 'MacBook');
   const product = page.locator('.product-thumb').filter({ hasText: 'MacBook' }).first();
-  await expect(product.locator('img')).toHaveJSProperty('naturalWidth', expect.any(Number));
   expect(await product.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
   const name = (await product.locator('h4 a').innerText()).trim();
   await product.locator('.image a').click();

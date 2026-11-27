@@ -52,8 +52,58 @@ class PackageTests(unittest.TestCase):
         p = subprocess.run([PYTHON, str(ROOT / 'scripts' / 'verify-package.py'), os.environ['OPENCART_ZIP']], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+class DemoManifestTests(unittest.TestCase):
+    def test_parser_handles_quoted_commas_and_parentheses(self):
+        spec = importlib.util.spec_from_file_location('demo_manifest', ROOT / 'scripts' / 'demo-manifest.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(list(module.tuples("(1,'hello, (world)'),(2,'test');", 0)), ["1,'hello, (world)'", "2,'test'"])
+
+    @unittest.skipUnless(os.environ.get('OPENCART_ZIP'), 'Set OPENCART_ZIP to check the pinned data')
+    def test_official_product_count(self):
+        p = subprocess.run([PYTHON, str(ROOT / 'scripts' / 'demo-manifest.py'), os.environ['OPENCART_ZIP']], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        manifest = json.loads(p.stdout)
+        self.assertEqual(manifest['product']['count'], 19)
+        self.assertEqual(manifest['product_to_store']['count'], 19)
+class CandidateSafetyTests(unittest.TestCase):
+    def test_existing_candidate_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = pathlib.Path(tmp) / 'candidate'
+            candidate.mkdir()
+            marker = candidate / 'keep'
+            marker.write_text('untouched')
+            p = subprocess.run([PYTHON, str(ROOT / 'scripts' / 'install-candidate.py'), '--zip', 'missing.zip', '--candidate', str(candidate)], input='{}', capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(marker.read_text(), 'untouched')
+            self.assertIn('candidate already exists', p.stderr)
+
+    def test_invalid_archive_does_not_create_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = pathlib.Path(tmp) / 'bad.zip'
+            bad.write_bytes(b'invalid')
+            candidate = pathlib.Path(tmp) / 'candidate'
+            p = subprocess.run([PYTHON, str(ROOT / 'scripts' / 'install-candidate.py'), '--zip', str(bad), '--candidate', str(candidate)], input='{}', capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(candidate.exists())
+class PromotionGateTests(unittest.TestCase):
+    def test_failure_preserves_old_pointer_and_success_promotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pointer = pathlib.Path(tmp) / 'current'
+            pointer.write_text('old\n')
+            gate = [PYTHON, str(ROOT / 'scripts' / 'local-promotion-gate.py'), '--pointer', str(pointer), '--candidate', 'new', '--', PYTHON, '-c']
+            failure = subprocess.run(gate + ['import sys; sys.exit(1)'], capture_output=True, text=True)
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertEqual(pointer.read_text(), 'old\n')
+            success = subprocess.run(gate + ['pass'], capture_output=True, text=True)
+            self.assertEqual(success.returncode, 0, success.stderr)
+            self.assertEqual(pointer.read_text(), 'new\n')
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+
 
 
