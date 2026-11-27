@@ -1,0 +1,15 @@
+{
+  "version": "4.1.0.4",
+  "url": "https://github.com/opencart/opencart/releases/download/4.1.0.4/opencart-4.1.0.4.zip",
+  "sha256": "cdef537f5a0a7e1b4ddbe16f589dd2e80b10150a09bfbe93ce76ef2d5c3218c0",
+  "required_files": [
+    "upload/index.php",
+    "upload/admin/index.php",
+    "upload/config-dist.php",
+    "upload/admin/config-dist.php",
+    "upload/install/cli_install.php",
+    "upload/install/opencart-en-gb.sql",
+    "upload/system/startup.php",
+    "upload/system/storage/vendor/autoload.php"
+  ]
+}

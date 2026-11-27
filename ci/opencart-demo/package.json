@@ -1,0 +1,7 @@
+{
+  "name": "opencart-demo-deploy",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {"test:e2e": "playwright test"},
+  "devDependencies": {"playwright": "1.62.1"}
+}

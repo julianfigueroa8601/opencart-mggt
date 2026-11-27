@@ -1,0 +1,36 @@
+pipeline {
+  agent { label 'built-in' }
+  options { timestamps(); disableConcurrentBuilds(); timeout(time: 90, unit: 'MINUTES') }
+  parameters {
+    choice(name: 'TARGET', choices: ['node02'], description: 'Destino autorizado en el inventario')
+    choice(name: 'VERSION', choices: ['4.1.0.4'], description: 'Versión aprobada')
+  }
+  stages {
+    stage('Validar entradas y paquete') {
+      steps {
+        dir('ci/opencart-demo') {
+        sh '''#!/bin/sh
+          set -eu
+          python3 scripts/validate-inventory.py "$TARGET"
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          mkdir -p .artifacts
+          curl --fail --location --silent --show-error --retry 3 -o .artifacts/opencart.zip https://github.com/opencart/opencart/releases/download/4.1.0.4/opencart-4.1.0.4.zip
+          python3 scripts/verify-package.py .artifacts/opencart.zip
+        '''
+        }
+      }
+    }
+    stage('Preflight y bloqueo de despliegue') {
+      steps {
+        dir('ci/opencart-demo') {
+          withCredentials([file(credentialsId: 'opencart-node02-inventory', variable: 'INVENTORY_FILE')]) {
+          sh 'python3 scripts/validate-inventory.py "$TARGET" --ready'
+          error('Despliegue deshabilitado: faltan implementación y validación de instalación, candidato, pruebas y promoción.')
+          }
+        }
+      }
+    }
+  }
+  post { always { junit allowEmptyResults: true, testResults: 'test-results/**/*.xml'; archiveArtifacts allowEmptyArchive: true, artifacts: 'test-results/**/*.png,test-results/**/*.txt' } }
+}
+
