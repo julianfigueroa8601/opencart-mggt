@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import manufacturer_images
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,6 +31,7 @@ def main():
     if candidate.exists():
         if not marker.is_file() or json.loads(marker.read_text(encoding='utf-8')) != {'version': manifest['version'], 'sha256': manifest['sha256']}:
             raise ValueError('candidate already exists and is not a verified matching installation')
+        manufacturer_images.images(candidate / 'upload')
         derived = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'demo-manifest.py'), str(args.zip)], check=True, text=True, stdout=subprocess.PIPE)
         expected = json.loads(derived.stdout)['product_to_store']['pairs']
         verification = dict(secrets, expected_product_store_pairs=expected)
@@ -43,6 +45,7 @@ def main():
             if info.filename.startswith('upload/'):
                 archive.extract(info, candidate)
     webroot = candidate / 'upload'
+    manufacturer_images.images(webroot, install=True)
     for destination in ('config.php', 'admin/config.php'):
         dest = webroot / destination
         shutil.copyfile(dest.with_name('config-dist.php'), dest)

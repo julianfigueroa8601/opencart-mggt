@@ -86,6 +86,24 @@ class CandidateSafetyTests(unittest.TestCase):
             p = subprocess.run([PYTHON, str(ROOT / 'scripts' / 'install-candidate.py'), '--zip', str(bad), '--candidate', str(candidate)], input='{}', capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
             self.assertFalse(candidate.exists())
+
+class ManufacturerImageTests(unittest.TestCase):
+    def test_install_verify_and_detect_tampering(self):
+        spec = importlib.util.spec_from_file_location('manufacturer_images', ROOT / 'scripts' / 'manufacturer_images.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as tmp:
+            webroot = pathlib.Path(tmp)
+            dest = webroot / 'image' / 'catalog' / 'demo'
+            dest.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                module.images(webroot)
+            module.images(webroot, install=True)
+            module.images(webroot)
+            (dest / 'hp_logo.jpg').write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                module.images(webroot, install=True)
+            self.assertEqual((dest / 'hp_logo.jpg').read_bytes(), b'tampered')
 class PromotionGateTests(unittest.TestCase):
     def test_failure_preserves_old_pointer_and_success_promotes(self):
         with tempfile.TemporaryDirectory() as tmp:
