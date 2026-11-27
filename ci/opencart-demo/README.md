@@ -4,8 +4,11 @@ No ejecutar como despliegue: la pipeline contiene un bloqueo explícito y aún n
 
 La URL privada necesita HTTPS, conectividad y un candidato aislado que conserve el host final. Quedan sin definir el directorio de releases y la base dedicada. Antes de habilitar nada se requieren SSH con verificación de host, preflight de base vacía, aprovisionamiento, instalación con secretos protegidos, validación del catálogo, cobertura completa de aceptación y promoción/recuperación segura. El bloqueo Jenkins debe abarcar todas las etapas que toquen el destino.
 
-La etiqueta `opencart-linux` y los complementos Pipeline, Lockable Resources y JUnit deben existir; el agente necesita Python 3, curl, Git, Node.js, npm, Playwright y Chromium. La URL SCM necesita autorización antes de publicar o configurar Pipeline from SCM.
+La pipeline usa por ahora el nodo Linux `built-in`, con concurrencia deshabilitada para este único destino. Los complementos Pipeline y JUnit deben existir; el agente necesita Python 3, curl, Git, Node.js, npm, Playwright y Chromium.
 
-Pruebas locales: `python3 -m unittest discover -s tests -p 'test_*.py'`. Para verificar también el ZIP real, establecer `OPENCART_ZIP` con su ruta. La prueba Playwright es únicamente una comprobación preliminar y no satisface la matriz de aceptación; requiere `playwright`, Chromium y `CANDIDATE_URL` apuntando a un candidato privado. No usarla contra una tienda pública sin aislamiento y control de datos.
+Pruebas locales: `python3 -m unittest discover -s tests -p 'test_*.py'`. Para verificar también el ZIP real, establecer `OPENCART_ZIP` con su ruta. Las pruebas Playwright son cobertura preliminar de navegación, búsqueda y opciones de carrito; aún no han sido ejecutadas contra un candidato. Esta cobertura no satisface la matriz de aceptación; requiere `playwright`, Chromium y `CANDIDATE_URL` apuntando a un candidato privado. No usarla contra una tienda pública sin aislamiento y control de datos.
+
+
+
 
 
