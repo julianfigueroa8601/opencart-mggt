@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -104,6 +105,43 @@ class ManufacturerImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                 module.images(webroot, install=True)
             self.assertEqual((dest / 'hp_logo.jpg').read_bytes(), b'tampered')
+
+class SessionOverlayTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('OPENCART_ZIP'), 'Set OPENCART_ZIP to verify the official adapter')
+    def test_apply_and_detect_tampering(self):
+        spec = importlib.util.spec_from_file_location('session_overlay', ROOT / 'scripts' / 'session_overlay.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as tmp:
+            webroot = pathlib.Path(tmp)
+            target = webroot / 'system/library/session/db.php'
+            target.parent.mkdir(parents=True)
+            with zipfile.ZipFile(os.environ['OPENCART_ZIP']) as archive:
+                original = archive.read('upload/system/library/session/db.php')
+            target.write_bytes(b'unexpected')
+            with self.assertRaisesRegex(ValueError, 'upstream.*mismatch'):
+                module.apply(webroot)
+            self.assertEqual(target.read_bytes(), b'unexpected')
+            target.write_bytes(original)
+            module.apply(webroot)
+            module.verify(webroot)
+            target.write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'overlay.*mismatch'):
+                module.verify(webroot)
+
+    @unittest.skipUnless(os.environ.get('OPENCART_ZIP'), 'Set OPENCART_ZIP to check old marker rejection')
+    def test_old_marker_does_not_trigger_in_place_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = pathlib.Path(tmp) / 'candidate'
+            candidate.mkdir()
+            manifest = json.loads((ROOT / 'opencart-package.json').read_text(encoding='utf-8-sig'))
+            marker = candidate / '.opencart-package.json'
+            original = json.dumps({'version': manifest['version'], 'sha256': manifest['sha256']})
+            marker.write_text(original)
+            p = subprocess.run([PYTHON, str(ROOT / 'scripts/install-candidate.py'), '--zip', os.environ['OPENCART_ZIP'], '--candidate', str(candidate)], input='{}', capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('overlay revision mismatch', p.stderr)
+            self.assertEqual(marker.read_text(), original)
 class PromotionGateTests(unittest.TestCase):
     def test_failure_preserves_old_pointer_and_success_promotes(self):
         with tempfile.TemporaryDirectory() as tmp:

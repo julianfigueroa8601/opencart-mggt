@@ -1,8 +1,9 @@
 const fs = require('fs');
+const { randomBytes } = require('crypto');
 const { test, expect } = require('playwright/test');
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
-test('offline checkout order appears in storefront and admin', async ({ page, browser }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop' || !process.env.TEST_CREDENTIALS_FILE, 'Requires isolated test credentials');
+test('offline checkout order appears in storefront and admin', async ({ page, browser }) => {
+  test.skip(!process.env.TEST_CREDENTIALS_FILE, 'Requires isolated test credentials');
   const credentials = JSON.parse(fs.readFileSync(process.env.TEST_CREDENTIALS_FILE, 'utf8'));
   test.setTimeout(90000);
   await page.goto('/');
@@ -11,7 +12,7 @@ test('offline checkout order appears in storefront and admin', async ({ page, br
   await expect(page.locator('#alert .alert-success')).toBeVisible();
   await page.goto('/index.php?route=checkout/checkout&language=en-gb');
   await page.locator('#input-register').check();
-  const suffix = Date.now().toString();
+  const suffix = randomBytes(12).toString('hex');
   await page.locator('#input-firstname').fill('Test');
   await page.locator('#input-lastname').fill('Buyer');
   const email = `test-${suffix}@example.invalid`;
