@@ -1,12 +1,41 @@
-# opencart-demo-deploy — trabajo en curso
+# opencart-demo-deploy
 
-No ejecutar como despliegue: la pipeline contiene un bloqueo explícito y aún no instala ni publica. Solo se versiona el inventario de ejemplo, con datos ficticios. El inventario real se suministra mediante la credencial de archivo de Jenkins `opencart-node02-inventory` y la variable `INVENTORY_FILE`. El inventario usa JSON válido como YAML; los IDs de credenciales son propuestas, no confirmaciones. No guardar secretos en el repositorio.
+Ejecutar desde **Build with Parameters** en el job `opencart-demo-deploy` con `TARGET=node02` y `VERSION=4.1.0.4`. El agente exclusivo es `opencart-node02`, etiquetado `opencart-linux`.
 
-La URL privada necesita HTTPS, conectividad y un candidato aislado que conserve el host final. Quedan sin definir el directorio de releases y la base dedicada. Antes de habilitar nada se requieren SSH con verificación de host, preflight de base vacía, aprovisionamiento, instalación con secretos protegidos, validación del catálogo, cobertura completa de aceptación y promoción/recuperación segura. El bloqueo Jenkins debe abarcar todas las etapas que toquen el destino.
+| `MODE` | Alcance |
+| --- | --- |
+| `validate` (predeterminado) | Comprueba inventario de ejemplo, ZIP oficial fijado y pruebas unitarias. Funciona sin la configuración privada del host. |
+| `verify` | Instala un ensayo en nginx/PHP-FPM de loopback con una base y un administrador descartables. Verifica catálogo, repetición de instalación, sesiones MariaDB reales y Playwright en escritorio y móvil. |
+| `deploy` | Primera publicación manual. Exige HTTPS final verificable, ejecuta el mismo ensayo aislado y solo entonces instala en la base live dedicada. Crea `current` de forma atómica y comprueba storefront y admin por HTTPS. Si falla el postcheck, retira el enlace y conserva la instalación para inspección o reintento. |
 
-La pipeline requiere un agente Linux dedicado con etiqueta `opencart-linux`, con concurrencia deshabilitada para este único destino. Debe configurarse y comprobarse ese agente antes de ejecutar el job. El modo predeterminado `validate` comprueba inventario ficticio, pruebas locales y paquete sin acceder a credenciales de node02; `deploy` falla explícitamente antes de solicitar credenciales. Los complementos Pipeline y JUnit deben existir; el agente necesita Python 3, curl, Git, Node.js, npm, Playwright y Chromium.
+Ejecutar primero `verify` y revisar consola y reporte antes de elegir `deploy`. El primer despliegue comprueba que el backend final y su origen HTTPS están vinculados al vhost esperado. Una repetición sobre `current` verifica una instalación ya marcada sin volver a sembrar la base. Una actualización de versión o cambio de esquema requiere otra pipeline de migración con su propio plan de recuperación.
 
-Pruebas locales: `python3 -m unittest discover -s tests -p 'test_*.py'`. Para verificar también el ZIP real, establecer `OPENCART_ZIP` con su ruta. La suite Playwright cubre navegación, búsqueda, opciones de carrito, fabricantes, login administrativo y checkout offline en escritorio y móvil, pero no satisface todavía toda la matriz de aceptación. Requiere `playwright`, Chromium y `CANDIDATE_URL` apuntando a un candidato privado. No usarla contra una tienda pública sin aislamiento y control de datos.
+## Contrato del host
+
+- Agente Linux local `jenkins-oc`, sin sudo, con Python 3, PHP CLI y mysqli, curl, Git, Node.js y npm. `npm ci` usa el lockfile de este repositorio. La instalación de Chromium y de los servicios es responsabilidad del operador.
+- `/srv/opencart-demo` y `releases` pertenecen a `jenkins-oc`. El grupo web `opencart-web` necesita acceso de lectura al código y a la configuración y escritura en las rutas de datos de runtime e imágenes. PHP-FPM usa un worker dedicado y `UMask=0007` para permitir la limpieza del ensayo.
+- nginx escucha solo en `127.0.0.1:18083` para `candidate/upload` y `127.0.0.1:18082` para `current/upload`. Usar `$realpath_root` al resolver archivos PHP y bloquear `install/`, los archivos `config.php` y el almacenamiento interno. Ambos vhosts deben servir `GET /__opencart_demo_health` independientemente del enlace y responder exactamente `opencart-demo:node02:candidate` o `opencart-demo:node02:final` con salto de línea.
+- Tailscale Serve enruta el HTTPS privado final al puerto 18082 con certificado válido. Sin `current`, tanto el origen HTTPS como el backend final deben responder 404 en `/`. El ensayo usa su propia URL HTTP de loopback, que coincide con las URLs absolutas generadas por OpenCart.
+- MariaDB dedicada escucha en `127.0.0.1:33306`. La cuenta live tiene acceso exclusivo a `opencart_demo`. La cuenta de ensayo tiene privilegios de crear y eliminar solo esquemas `opencart_rehearsal_...`. Cada ejecución crea y retira un esquema UUID recién creado. Los pedidos de prueba nunca se generan en live. Neutralizar correo en el servicio de la demo.
+- Configuración privada `/etc/opencart-demo/deploy.json`, en directorio de root. El archivo debe ser regular, `root:jenkins-oc 0640`, y quedar fuera del workspace y del docroot. El controlador no necesita estas credenciales.
+
+Ejemplo de estructura con valores ficticios. Completar en node02 con datos reales protegidos:
+
+```json
+{
+  "target": "node02",
+  "store_url": "https://node02.example-tailnet.ts.net/",
+  "web_group": "opencart-web",
+  "database": {
+    "live": {"name": "opencart_demo", "username": "example-live-user", "password": "example-only"},
+    "rehearsal": {"name_prefix": "opencart_rehearsal_", "username": "example-test-user", "password": "example-only"}
+  },
+  "admin": {"username": "example-admin", "email": "admin@example.invalid", "password": "example-only"},
+  "browser_path": "/path/to/chromium"
+}
+```
+
+La contraseña del administrador debe tener entre 12 y 20 caracteres por la validación de la CLI de esta versión. Los reportes durables incluyen solo nombres y resultados de pruebas, sin trazas, capturas o respuestas con datos de sesión.
 
 
 
@@ -14,14 +43,14 @@ Pruebas locales: `python3 -m unittest discover -s tests -p 'test_*.py'`. Para ve
 
 ## Estado del candidato descartable
 
-`scripts/install-candidate.py` instala el ZIP verificado en un directorio nuevo y conserva el bloqueo del Jenkinsfile para node02. Lee credenciales JSON por stdin, exige una base vacía y traslada el almacenamiento fuera de `upload/`. Una reejecución de la misma instalación verifica la configuración, la conexión y las asociaciones oficiales sin volver a sembrar. El servidor web debe bloquear `install/` y proteger las configuraciones; este prototipo no configura nginx, PHP-FPM, TLS, la promoción real ni la recuperación.
+`scripts/install-candidate.py` instala el ZIP verificado en un directorio nuevo. Lee credenciales JSON por stdin, exige una base vacía y traslada el almacenamiento fuera de `upload/`. Una reejecución de la misma instalación verifica la configuración, la conexión y las asociaciones oficiales sin volver a sembrar.
 
 `scripts/demo-manifest.py` deriva del ZIP oficial los identificadores, asociaciones y conteos; `scripts/verify-demo.php` comprueba el catálogo recién instalado y exige que existan las imágenes referenciadas. El ZIP oficial 4.1.0.4 omite `catalog/demo/htc_logo.jpg` y `catalog/demo/hp_logo.jpg` referenciadas por su SQL. Se incluyen los originales del [repositorio oficial de OpenCart, commit 6092447a22ac17dbb307339f0aa33a1b42ea36b0](https://github.com/opencart/opencart/tree/6092447a22ac17dbb307339f0aa33a1b42ea36b0/upload/image/catalog/demo). Sus SHA-256 son respectivamente `ae1ee2e895e84b7c80fe22cef321135c74cad7f5d387bdc351440cc9c005a64a` y `d48d838192e4bd481e89f52cc13ea1c828237107b01d12bba5f43cda13bd7096`. El instalador verifica sus hashes antes y después de copiarlos y verifica las copias en una repetición; una imagen ausente o alterada detiene el proceso. `scripts/local-promotion-gate.py` demuestra el bloqueo ante un fallo en un puntero descartable; no es la promoción de producción.
 
-Las pruebas de navegador usan credenciales de prueba desde `TEST_CREDENTIALS_FILE`. Para un servidor descartable limitado a loopback puede usarse `DISPOSABLE_ALLOW_HTTP=1`; el resto requiere HTTPS. El checkout crea un cliente y un pedido de prueba, por lo que debe ejecutarse únicamente sobre una base y correo aislados. La cuenta de prueba no debe usarse como credencial real. Aún faltan el aprovisionamiento y el aislamiento del candidato en Linux, la cobertura restante, promoción y recuperación antes del primer build real.
+Las pruebas de navegador usan credenciales descartables desde `TEST_CREDENTIALS_FILE`. Para recrear el ensayo local, instalar con `npm ci --ignore-scripts`, usar `CANDIDATE_URL` y activar `DISPOSABLE_ALLOW_HTTP=1` solo para un servidor aislado en loopback. El checkout crea un cliente y un pedido de prueba. Usar siempre una base de ensayo y correo neutralizado.
 
-`scripts/promote-first-linux.py` es un experimento local sin conexión con Jenkins: solo admite una primera publicación y rechaza un `current` existente. Usa un bloqueo POSIX, ejecuta comprobaciones externas obligatorias antes y después de crear el symlink y retira el symlink creado si falla la comprobación posterior. El marcador de paquete solo identifica la presencia de un archivo y no sustituye las pruebas de aceptación. Un marcador de interrupción exige inspección manual. No gestiona datos, pedidos, actualizaciones ni recuperación tras cambios de esquema y no debe usarse para desplegar hasta validarlo e integrarlo. Las pruebas POSIX de symlink se omiten en Windows; podrían ejecutarse en el modo `validate` del agente Linux dedicado, aunque eso no sustituye pruebas de nginx, FPM, base de datos ni del flujo Jenkins completo.
+`scripts/promote-first-linux.py` solo admite una primera publicación. Usa un bloqueo POSIX, ejecuta comprobaciones antes y después de crear el symlink y lo retira si falla el postcheck. Un marcador de interrupción exige inspección manual. Si el fallo ocurre tras una instalación completa y el postcheck retira `current`, un reintento verifica el mismo directorio y el catálogo antes de promover. Si hay una instalación parcial, la falta del marcador de paquete impide el reintento automático. Revisar la release y la base existente antes de recuperar y conservar los datos. Las pruebas POSIX con symlinks se omiten en Windows.
 
 La instalación nueva incorpora `assets/session-db-locked.php`, derivado del adaptador `upload/system/library/session/db.php` del ZIP oficial OpenCart 4.1.0.4 bajo [GPL-3.0](https://github.com/opencart/opencart/blob/4.1.0.4/LICENSE.md). El cambio toma un bloqueo consultivo MariaDB por base, prefijo y sesión antes de leer y lo libera tras escribir; un timeout falla sin escribir. El instalador verifica los SHA-256 del archivo oficial y del overlay, y registra la revisión del overlay en el marcador. Una instalación anterior sin ese marcador o con el archivo alterado se rechaza, sin migración ni modificación automática. El bloqueo requiere que todas las instancias que compartan sesiones usen el mismo adaptador y MariaDB; no cubre otros motores ni adaptadores.
 
-Para probar la concurrencia real del adaptador, ejecutar las pruebas con `OPENCART_DISPOSABLE_WEBROOT` apuntando a un candidato aislado y una base descartable. Estas pruebas escriben sesiones temporales y no deben ejecutarse sobre una tienda compartida. Sin esa variable se omiten, por lo que un futuro gate de promoción debe exigir explícitamente su ejecución y resultado.
+El gate `verify`/`deploy` exige que se ejecuten y aprueben las pruebas de sesiones contra MariaDB. Para reproducirlas fuera de Jenkins, usar `OPENCART_DISPOSABLE_WEBROOT` con el docroot de un candidato aislado y una base descartable. Estas pruebas escriben sesiones temporales.

@@ -8,8 +8,8 @@ module.exports = defineConfig({
   testDir: './tests/e2e',
   fullyParallel: false,
   retries: 0,
-  reporter: [['list'], ['junit', { outputFile: 'test-results/e2e.xml' }]],
-  use: { baseURL: candidate.href, trace: 'off', screenshot: 'only-on-failure', launchOptions: process.env.PLAYWRIGHT_BROWSER_PATH ? { executablePath: process.env.PLAYWRIGHT_BROWSER_PATH } : {} },
+  reporter: [['list'], ['junit', { outputFile: process.env.OPENCART_JUNIT_FILE || 'test-results/e2e.xml' }]],
+  use: { baseURL: candidate.href, trace: 'off', screenshot: process.env.OPENCART_JUNIT_FILE ? 'off' : 'only-on-failure', launchOptions: process.env.PLAYWRIGHT_BROWSER_PATH ? { executablePath: process.env.PLAYWRIGHT_BROWSER_PATH } : {} },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 800 } } },
     { name: 'mobile', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
