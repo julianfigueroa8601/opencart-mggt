@@ -83,7 +83,10 @@ test('admin product changes appear on the storefront', async ({ page, browser },
   const name = testInfo.project.name === 'mobile' ? 'iPod Touch' : 'iMac';
   const renamed = `${name} rehearsal ${randomBytes(4).toString('hex')}`;
   await openProduct(page, name);
-  const productUrl = page.url();
+  const englishProduct = new URL(page.url());
+  englishProduct.searchParams.set('language', 'en-gb');
+  const spanishProduct = new URL(englishProduct);
+  spanishProduct.searchParams.set('language', 'es-cl');
 
   const { username, password } = JSON.parse(readFileSync(process.env.TEST_CREDENTIALS_FILE, 'utf8'));
   const admin = await browser.newContext();
@@ -101,23 +104,33 @@ test('admin product changes appear on the storefront', async ({ page, browser },
     await editor.goto(products.href);
     const row = editor.locator('#product tbody tr').filter({ has: editor.getByRole('cell', { name, exact: true }) });
     await row.locator('a.btn-primary[href*="catalog/product.form"][href*="product_id="]').click();
-    const field = editor.locator('#form-product input[name^="product_description"][name$="[name]"]').first();
+    const englishTab = editor.locator('#tab-general a[href^="#language-"]').filter({
+      has: editor.locator('img[src$="/en-gb.png"]'),
+    });
+    await expect(englishTab).toHaveAttribute('href', /^#language-\d+$/);
+    const englishPanel = await englishTab.getAttribute('href');
+    const field = editor.locator(`${englishPanel} input[name^="product_description"][name$="[name]"]`);
     const save = editor.locator('button[type="submit"][form="form-product"]');
+    await englishTab.click();
     await expect(field).toHaveValue(name);
     await field.fill(renamed);
     await save.click();
     await expect(editor.locator('#alert .alert-success')).toBeVisible();
     try {
-      await page.goto(productUrl);
+      await page.goto(englishProduct.href);
       await expect(page.locator('#product-info h1')).toHaveText(renamed);
     } finally {
       await editor.reload();
+      await englishTab.click();
       await expect(field).toHaveValue(renamed);
       await field.fill(name);
       await save.click();
       await expect(editor.locator('#alert .alert-success')).toBeVisible();
     }
-    await page.goto(productUrl);
+    await page.goto(englishProduct.href);
+    await expect(page.locator('#product-info h1')).toHaveText(name);
+    await page.goto(spanishProduct.href);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
     await expect(page.locator('#product-info h1')).toHaveText(name);
   } finally {
     await admin.close();
