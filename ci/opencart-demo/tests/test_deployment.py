@@ -18,11 +18,11 @@ class DeploymentTests(unittest.TestCase):
         base = 'https://node02.example-tailnet.ts.net/'
         switches = b'<span data-code="es-cl"></span><span data-code="GTQ"></span>'
         with patch.object(DEPLOY, 'request', side_effect=[
-            (200, switches), (200, b'<html dir="ltr" lang="es-cl">'),
+            (200, switches), (200, b'<html dir="ltr" lang="es">'),
         ]):
             self.assertTrue(DEPLOY.storefront_localized(base))
         with patch.object(DEPLOY, 'request', side_effect=[
-            (200, switches), (200, b'<html dir="ltr" lang="en-gb">'),
+            (200, switches), (200, b'<html dir="ltr" lang="en">'),
         ]):
             self.assertFalse(DEPLOY.storefront_localized(base))
 

@@ -247,7 +247,8 @@ def storefront_localized(base):
     if b'data-code="es-cl"' not in index or b'data-code="GTQ"' not in index:
         return False
     code, spanish = request(base, 'index.php?route=common/home&language=es-cl')
-    return code == 200 and re.search(br'<html\b[^>]*\s+lang="es-cl"', spanish) is not None
+    # OpenCart uses the pack's two-letter HTML language separately from its locale code.
+    return code == 200 and re.search(br'<html\b[^>]*\s+lang="es"', spanish) is not None
 
 
 def verify_storefront_localization(base, release):
