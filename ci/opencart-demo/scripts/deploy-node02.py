@@ -29,7 +29,7 @@ HEALTH_PATH = '__opencart_demo_health'
 VERSION = '4.1.0.4'
 LIVE_DB = 'opencart_demo'
 REHEARSAL_PREFIX = 'opencart_rehearsal_'
-EXPECTED_BROWSER_CASES = 20
+EXPECTED_BROWSER_CASES = 22
 EXPECTED_SESSION_CASES = 3
 
 
@@ -40,6 +40,16 @@ class DeployError(RuntimeError):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), CI / 'scripts' / (name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+spanish_assets = load_script('spanish_assets')
 
 
 def run(command, **options):
@@ -193,6 +203,63 @@ def verify_catalog(destination, values, manifest):
     print('Full demo catalog and linked image files verified', flush=True)
 
 
+def localization_ready(release, values, spanish_zip):
+    result = subprocess.run(['php', str(CI / 'scripts/configure-localization.php'), 'check'],
+                            cwd=CI, text=True, input=json.dumps(values))
+    if result.returncode == 3:
+        return False
+    if result.returncode != 0:
+        raise DeployError('Cannot verify language and currency configuration')
+    spanish_assets.verify(spanish_zip, release / 'upload')
+    return True
+
+
+def apply_localization(release, values, spanish_zip):
+    # Ensure translation files are complete before the language can appear on
+    # an active storefront. The asset installer refuses unexpected overwrites.
+    spanish_assets.apply(spanish_zip, release / 'upload')
+    run(['php', str(CI / 'scripts/configure-localization.php'), 'apply'], input=json.dumps(values))
+    if not localization_ready(release, values, spanish_zip):
+        raise DeployError('Language or currency is incomplete after configuration')
+
+
+def invalidate_localization_cache(release):
+    directory = release / 'storage/cache'
+    if directory.resolve(strict=True) != directory or not directory.is_dir():
+        raise DeployError('Unexpected path for the OpenCart localization cache')
+    names = re.compile(r'cache\.(?:language|currency)\.[0-9a-f]{32}\.[0-9]+')
+    for path in directory.iterdir():
+        if not names.fullmatch(path.name):
+            continue
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise DeployError('Unexpected OpenCart localization cache entry')
+        path.unlink(missing_ok=True)
+
+
+def storefront_localized(base):
+    code, index = request(base)
+    if code != 200:
+        raise DeployError('Storefront did not load while checking language and currency')
+    if b'data-code="es-cl"' not in index or b'data-code="GTQ"' not in index:
+        return False
+    code, spanish = request(base, 'index.php?route=common/home&language=es-cl')
+    return code == 200 and re.search(br'<html\b[^>]*\s+lang="es-cl"', spanish) is not None
+
+
+def verify_storefront_localization(base, release):
+    if storefront_localized(base):
+        return
+    # Recover if a previous run committed the additive database change but
+    # stopped before invalidating the derived cache. Existing data is untouched.
+    invalidate_localization_cache(release)
+    if not storefront_localized(base):
+        raise DeployError('Spanish and GTQ are not visible on the storefront')
+
+
 def share_release(release):
     """Make code readable and give the web worker only the runtime write paths."""
     import grp
@@ -284,7 +351,7 @@ def sanitize_junit(raw, output):
     return count, failures
 
 
-def rehearse(settings, package, report, manifest):
+def rehearse(settings, package, spanish_zip, report, manifest):
     nonce = uuid.uuid4().hex
     release = ROOT / 'releases' / f'rehearsal-{nonce}'
     link = ROOT / 'candidate'
@@ -298,15 +365,18 @@ def rehearse(settings, package, report, manifest):
     try:
         install(package, release, values)
         verify_catalog(release, values, manifest)
+        apply_localization(release, values, spanish_zip)
         share_release(release)
         link.symlink_to(release.relative_to(ROOT), target_is_directory=True)
         try:
             smoke(CANDIDATE_URL)
+            verify_storefront_localization(CANDIDATE_URL, release)
             run_acceptance(release, report, settings, admin)
             orders_before = int(database_action('count-rehearsal-orders', values))
             if orders_before < 2:
                 raise DeployError('Desktop and mobile rehearsal orders were not persisted')
             install(package, release, values)
+            apply_localization(release, values, spanish_zip)
             if int(database_action('count-rehearsal-orders', values)) != orders_before:
                 raise DeployError('Repeat installation changed the rehearsal order count')
             print('Existing installation and rehearsal orders survived a rerun', flush=True)
@@ -323,7 +393,7 @@ def rehearse(settings, package, report, manifest):
                 shutil.rmtree(release)
 
 
-def publish(settings, package, release, manifest):
+def publish(settings, package, spanish_zip, release, manifest):
     values = installer_input(settings['database']['live'], LIVE_DB, settings['store_url'], settings['admin'])
     existing_candidate = os.path.lexists(release)
     if not existing_candidate:
@@ -332,12 +402,17 @@ def publish(settings, package, release, manifest):
         raise DeployError('Persistent release directory must be canonical')
     install(package, release, values)
     verify_catalog(release, values, manifest)
+    if not localization_ready(release, values, spanish_zip):
+        apply_localization(release, values, spanish_zip)
     prepare_persistent_permissions(release)
-    spec = importlib.util.spec_from_file_location('promote_first_linux', CI / 'scripts/promote-first-linux.py')
-    promotion = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(promotion)
-    promotion.publish(ROOT, release, lambda: expect_absent_publication(settings['store_url']),
-                      lambda: smoke(settings['store_url']))
+    invalidate_localization_cache(release)
+
+    def postcheck():
+        smoke(settings['store_url'])
+        verify_storefront_localization(settings['store_url'], release)
+
+    promotion = load_script('promote-first-linux')
+    promotion.publish(ROOT, release, lambda: expect_absent_publication(settings['store_url']), postcheck)
     print('OpenCart demo verified at its canonical HTTPS origin', flush=True)
 
 
@@ -347,6 +422,7 @@ def main():
     parser.add_argument('target', choices=('node02',))
     parser.add_argument('version', choices=(VERSION,))
     parser.add_argument('--zip', required=True, type=Path)
+    parser.add_argument('--spanish-zip', required=True, type=Path)
     parser.add_argument('--build-number', required=True)
     args = parser.parse_args()
     if not re.fullmatch(r'[1-9][0-9]*', args.build_number):
@@ -354,6 +430,8 @@ def main():
     preflight()
     settings = read_settings()
     package = args.zip.resolve(strict=True)
+    spanish_zip = args.spanish_zip.resolve(strict=True)
+    spanish_assets.verify_archive(spanish_zip)
     run([sys.executable, str(CI / 'scripts/verify-package.py'), str(package)])
     manifest = json.loads(run([sys.executable, str(CI / 'scripts/demo-manifest.py'), str(package)],
                               capture_output=True).stdout)
@@ -372,12 +450,17 @@ def main():
                 values = installer_input(settings['database']['live'], LIVE_DB, settings['store_url'], settings['admin'])
                 install(package, release, values)
                 smoke(settings['store_url'])
-                print('Existing release verified without reinstalling or changing catalog data', flush=True)
+                if not localization_ready(release, values, spanish_zip):
+                    rehearse(settings, package, spanish_zip, report, manifest)
+                    apply_localization(release, values, spanish_zip)
+                    invalidate_localization_cache(release)
+                verify_storefront_localization(settings['store_url'], release)
+                print('Existing release and localization verified without reinstalling', flush=True)
                 return
             expect_absent_publication(settings['store_url'])
-        rehearse(settings, package, report, manifest)
+        rehearse(settings, package, spanish_zip, report, manifest)
         if args.mode == 'deploy':
-            publish(settings, package, release, manifest)
+            publish(settings, package, spanish_zip, release, manifest)
         else:
             print('Rehearsal completed with a separate disposable database', flush=True)
 

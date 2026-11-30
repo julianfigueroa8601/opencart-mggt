@@ -14,6 +14,29 @@ SPEC.loader.exec_module(DEPLOY)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_localization_requires_both_switches_and_rendered_spanish(self):
+        base = 'https://node02.example-tailnet.ts.net/'
+        switches = b'<span data-code="es-cl"></span><span data-code="GTQ"></span>'
+        with patch.object(DEPLOY, 'request', side_effect=[
+            (200, switches), (200, b'<html dir="ltr" lang="es-cl">'),
+        ]):
+            self.assertTrue(DEPLOY.storefront_localized(base))
+        with patch.object(DEPLOY, 'request', side_effect=[
+            (200, switches), (200, b'<html dir="ltr" lang="en-gb">'),
+        ]):
+            self.assertFalse(DEPLOY.storefront_localized(base))
+
+    def test_localization_invalidation_preserves_unrelated_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory).resolve()
+            cache = release / 'storage/cache'
+            cache.mkdir(parents=True)
+            files = [cache / f'cache.{key}.{32 * "a"}.123' for key in ('language', 'currency', 'product')]
+            for path in files:
+                path.touch()
+            DEPLOY.invalidate_localization_cache(release)
+            self.assertEqual(list(cache.iterdir()), [files[-1]])
+
     def test_https_health_retries_timeout_without_accepting_bad_certificate(self):
         final = 'https://node02.example-tailnet.ts.net/'
         with patch.object(DEPLOY, 'request', side_effect=[

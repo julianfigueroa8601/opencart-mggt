@@ -10,6 +10,14 @@ Ejecutar desde **Build with Parameters** en el job `opencart-demo-deploy` con `T
 
 Ejecutar primero `verify` y revisar consola y reporte antes de elegir `deploy`. El primer despliegue comprueba que el backend final y su origen HTTPS están vinculados al vhost esperado. Una repetición sobre `current` verifica una instalación ya marcada sin volver a sembrar la base. Una actualización de versión o cambio de esquema requiere otra pipeline de migración con su propio plan de recuperación.
 
+## Español y quetzales
+
+El primer `deploy` habilita **Español** y **Quetzal guatemalteco (GTQ)** en los selectores de la tienda. Los nombres y descripciones del catálogo demo quedan disponibles en ambos idiomas mediante una copia inicial de los datos originales. Los textos de la interfaz en español proceden de [Burbuja 4.1.0.4+bbj1](https://github.com/burbuja/opencart-spanish/releases/tag/4.1.0.4%2Bbbj1), una traducción comunitaria `es-cl` para esta versión bajo [GPLv3](https://github.com/burbuja/opencart-spanish/blob/ee7d083e13f22e4b26cdfd5eed52a6ba9c9c4897/LICENSE). Jenkins verifica el SHA-256 del ZIP antes de usar sus archivos de idioma.
+
+El catálogo demo almacena los precios base en USD. Al seleccionar GTQ, OpenCart muestra el importe convertido con el símbolo `Q` y dos decimales. El valor inicial de referencia es **7.65281 GTQ por USD**, vigente el 29 de noviembre de 2026 según el [Banco de Guatemala](https://www.banguat.gob.gt/cambio/). Jenkins usa ese valor fijo para reproducir el resultado de la demo. Después se puede gestionar la tasa de GTQ desde **System → Localization → Currencies**.
+
+Cuando se aplica por primera vez a un sitio ya instalado, `deploy` ensaya primero con otra base y agrega los recursos después de la aceptación. Conserva precios base, pedidos, preferencias de idioma/moneda y traducciones existentes. Los reintentos verifican los recursos activos.
+
 ## Contrato del host
 
 - Agente Linux local `jenkins-oc`, sin sudo, con Python 3, PHP CLI y mysqli, curl, Git, Node.js y npm. `npm ci` usa el lockfile de este repositorio. La instalación de Chromium y de los servicios es responsabilidad del operador.

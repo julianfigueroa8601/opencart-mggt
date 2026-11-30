@@ -19,7 +19,10 @@ pipeline {
           mkdir -p .artifacts
           curl --fail --location --silent --show-error --retry 3 -o .artifacts/opencart.zip https://github.com/opencart/opencart/releases/download/4.1.0.4/opencart-4.1.0.4.zip
           python3 scripts/verify-package.py .artifacts/opencart.zip
-          OPENCART_ZIP=.artifacts/opencart.zip python3 -m unittest discover -s tests -p 'test_*.py'
+          spanish_url=$(python3 -c 'from scripts.spanish_assets import URL; print(URL)')
+          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 3 -o .artifacts/spanish.zip "$spanish_url"
+          python3 scripts/spanish_assets.py verify-archive .artifacts/spanish.zip
+          OPENCART_ZIP=.artifacts/opencart.zip OPENCART_SPANISH_ZIP=.artifacts/spanish.zip python3 -m unittest discover -s tests -p 'test_*.py'
           '''
         }
       }
@@ -31,7 +34,7 @@ pipeline {
           sh '''#!/bin/sh
           set -eu
           python3 -u scripts/deploy-node02.py "$MODE" "$TARGET" "$VERSION" \
-            --zip .artifacts/opencart.zip --build-number "$BUILD_NUMBER"
+            --zip .artifacts/opencart.zip --spanish-zip .artifacts/spanish.zip --build-number "$BUILD_NUMBER"
           '''
         }
       }
