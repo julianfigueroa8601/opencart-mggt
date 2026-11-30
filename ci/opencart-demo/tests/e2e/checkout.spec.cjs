@@ -6,7 +6,8 @@ test('offline checkout order appears in storefront and admin', async ({ page, br
   test.skip(!process.env.TEST_CREDENTIALS_FILE, 'Requires isolated test credentials');
   const credentials = JSON.parse(fs.readFileSync(process.env.TEST_CREDENTIALS_FILE, 'utf8'));
   test.setTimeout(90000);
-  await page.goto('/');
+  await page.goto('/index.php?route=common/home&language=en-gb');
+  await expect(page.locator('#form-currency .dropdown-toggle strong')).toHaveText('Q');
   const product = page.locator('.product-thumb').filter({ hasText: 'iPhone' }).first();
   await product.locator('button[formaction*="cart.add"]').click();
   await expect(page.locator('#alert .alert-success')).toBeVisible();
@@ -58,10 +59,16 @@ test('offline checkout order appears in storefront and admin', async ({ page, br
   expect(orderId).toMatch(/^\d+$/);
   await detailLink.click();
   await expect(page.locator('body')).toContainText(orderId);
+  const orderProducts = page.locator('#account-order table').filter({ has: page.locator('tr[id^="product-row-"]') });
+  const storefrontTotal = orderProducts.locator('tbody tr').last().locator('td.text-end').last();
+  await expect(storefrontTotal).toHaveText(/^Q[\d,]+\.\d{2}$/);
+  const savedTotal = await storefrontTotal.innerText();
   const adminContext = await browser.newContext();
   try {
     const admin = await adminContext.newPage();
-    await admin.goto(new URL('/admin/', process.env.CANDIDATE_URL).href);
+    const adminUrl = new URL('/admin/', process.env.CANDIDATE_URL).href;
+    await adminContext.addCookies([{ name: 'language', value: 'en-gb', url: adminUrl }]);
+    await admin.goto(adminUrl);
     await admin.locator('#input-username').fill(credentials.username);
     await admin.locator('#input-password').fill(credentials.password);
     await admin.locator('#form-login button[type="submit"]').click();
@@ -74,6 +81,8 @@ test('offline checkout order appears in storefront and admin', async ({ page, br
     await admin.goto(destination.href);
     await expect(admin.locator('#content')).toContainText(orderId);
     await expect(admin.locator('#content')).toContainText('iPhone');
+    await expect(admin.locator('#input-currency')).toHaveValue('GTQ');
+    await expect(admin.locator('#order-total tr').last().locator('td').last()).toHaveText(savedTotal);
   } finally { await adminContext.close(); }
 });
 

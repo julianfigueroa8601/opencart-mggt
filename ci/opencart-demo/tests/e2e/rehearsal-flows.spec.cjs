@@ -15,7 +15,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 async function openProduct(page, name) {
-  await page.goto('/');
+  await page.goto('/index.php?route=common/home&language=en-gb');
   const search = page.locator('form').filter({ has: page.locator('input[name="search"]') }).first();
   await search.locator('input[name="search"]').fill(name);
   await search.locator('button[type="submit"]').click();
@@ -92,7 +92,9 @@ test('admin product changes appear on the storefront', async ({ page, browser },
   const admin = await browser.newContext();
   try {
     const editor = await admin.newPage();
-    await editor.goto(new URL('/admin/', process.env.CANDIDATE_URL).href);
+    const adminUrl = new URL('/admin/', process.env.CANDIDATE_URL).href;
+    await admin.addCookies([{ name: 'language', value: 'en-gb', url: adminUrl }]);
+    await editor.goto(adminUrl);
     await editor.locator('#input-username').fill(username);
     await editor.locator('#input-password').fill(password);
     await editor.locator('#form-login button[type="submit"]').click();

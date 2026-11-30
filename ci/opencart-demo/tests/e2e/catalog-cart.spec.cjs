@@ -1,7 +1,7 @@
 const { test, expect } = require('playwright/test');
 
 async function search(page, term) {
-  await page.goto('/');
+  await page.goto('/index.php?route=common/home&language=en-gb');
   const form = page.locator('form').filter({ has: page.locator('input[name="search"]') }).first();
   await form.locator('input[name="search"]').fill(term);
   await form.locator('button[type="submit"]').click();

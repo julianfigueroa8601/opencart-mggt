@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -50,6 +51,7 @@ def load_script(name):
 
 
 spanish_assets = load_script('spanish_assets')
+currency_overlay = load_script('storefront_currency_overlay')
 
 
 def run(command, **options):
@@ -210,14 +212,19 @@ def localization_ready(release, values, spanish_zip):
         return False
     if result.returncode != 0:
         raise DeployError('Cannot verify language and currency configuration')
-    spanish_assets.verify(spanish_zip, release / 'upload')
-    return True
+    webroot = release / 'upload'
+    language_current = spanish_assets.verify(spanish_zip, webroot, allow_previous=True)
+    currency_current = currency_overlay.is_current(webroot)
+    return language_current and currency_current
 
 
 def apply_localization(release, values, spanish_zip):
-    # Ensure translation files are complete before the language can appear on
-    # an active storefront. The asset installer refuses unexpected overwrites.
-    spanish_assets.apply(spanish_zip, release / 'upload')
+    # Stage pinned language files and the storefront-only currency fallback
+    # before enabling their defaults in the database.
+    webroot = release / 'upload'
+    currency_overlay.is_current(webroot)
+    spanish_assets.apply(spanish_zip, webroot)
+    currency_overlay.apply(webroot)
     run(['php', str(CI / 'scripts/configure-localization.php'), 'apply'], input=json.dumps(values))
     if not localization_ready(release, values, spanish_zip):
         raise DeployError('Language or currency is incomplete after configuration')
@@ -227,7 +234,7 @@ def invalidate_localization_cache(release):
     directory = release / 'storage/cache'
     if directory.resolve(strict=True) != directory or not directory.is_dir():
         raise DeployError('Unexpected path for the OpenCart localization cache')
-    names = re.compile(r'cache\.(?:language|currency)\.[0-9a-f]{32}\.[0-9]+')
+    names = re.compile(r'cache\.(?:(?:language|currency)\.[0-9a-f]{32}|setting(?:\.(?:[0-9]+|[0-9a-f]{32}))?)\.[0-9]+')
     for path in directory.iterdir():
         if not names.fullmatch(path.name):
             continue
@@ -244,11 +251,17 @@ def storefront_localized(base):
     code, index = request(base)
     if code != 200:
         raise DeployError('Storefront did not load while checking language and currency')
-    if b'data-code="es-cl"' not in index or b'data-code="GTQ"' not in index:
+    options = (b'data-code="es-cl"', b'data-code="en-gb"', b'data-code="GTQ"', b'data-code="USD"')
+    if any(option not in index for option in options):
         return False
-    code, spanish = request(base, 'index.php?route=common/home&language=es-cl')
-    # OpenCart uses the pack's two-letter HTML language separately from its locale code.
-    return code == 200 and re.search(br'<html\b[^>]*\s+lang="es"', spanish) is not None
+    # Requests send no cookies. The anonymous storefront must display GTQ,
+    # and the storefront and admin must use the pack's two-letter HTML language.
+    currency_form = re.search(br'<form\s+id="form-currency"[^>]*>(.*?)</form>', index, re.DOTALL)
+    if (not currency_form or b'<strong>Q</strong>' not in currency_form.group(1)
+            or not re.search(br'<html\b[^>]*\s+lang="es"', index)):
+        return False
+    code, admin = request(base, 'admin/')
+    return code == 200 and re.search(br'<html\b[^>]*\s+lang="es"', admin) is not None
 
 
 def verify_storefront_localization(base, release):
@@ -257,8 +270,13 @@ def verify_storefront_localization(base, release):
     # Recover if a previous run committed the additive database change but
     # stopped before invalidating the derived cache. Existing data is untouched.
     invalidate_localization_cache(release)
-    if not storefront_localized(base):
-        raise DeployError('Spanish and GTQ are not visible on the storefront')
+    # Allow PHP's short opcode revalidation interval after atomic replacement.
+    for wait in (0, 2, 3):
+        if wait:
+            time.sleep(wait)
+        if storefront_localized(base):
+            return
+    raise DeployError('Expected Spanish and GTQ defaults are not visible')
 
 
 def share_release(release):
@@ -434,6 +452,7 @@ def main():
     spanish_zip = args.spanish_zip.resolve(strict=True)
     spanish_assets.verify_archive(spanish_zip)
     run([sys.executable, str(CI / 'scripts/verify-package.py'), str(package)])
+    currency_overlay.verify_archive(package)
     manifest = json.loads(run([sys.executable, str(CI / 'scripts/demo-manifest.py'), str(package)],
                               capture_output=True).stdout)
     report = CI / 'test-results' / args.build_number

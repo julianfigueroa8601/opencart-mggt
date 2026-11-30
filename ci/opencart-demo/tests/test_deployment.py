@@ -1,10 +1,12 @@
 import importlib.util
+import os
 from pathlib import Path
 from ssl import SSLCertVerificationError
 import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
+import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/deploy-node02.py'
@@ -14,16 +16,21 @@ SPEC.loader.exec_module(DEPLOY)
 
 
 class DeploymentTests(unittest.TestCase):
-    def test_localization_requires_both_switches_and_rendered_spanish(self):
+    def test_localization_requires_anonymous_spanish_and_selected_quetzales(self):
         base = 'https://node02.example-tailnet.ts.net/'
-        switches = b'<span data-code="es-cl"></span><span data-code="GTQ"></span>'
+        storefront = (b'<html dir="ltr" lang="es"><span data-code="es-cl"></span>'
+                      b'<span data-code="en-gb"></span><form id="form-currency">'
+                      b'<strong>Q</strong><span data-code="GTQ"></span><span data-code="USD"></span></form></html>')
         with patch.object(DEPLOY, 'request', side_effect=[
-            (200, switches), (200, b'<html dir="ltr" lang="es">'),
-        ]):
+            (200, storefront), (200, b'<html dir="ltr" lang="es">'),
+        ]) as request:
             self.assertTrue(DEPLOY.storefront_localized(base))
+            self.assertEqual(request.call_args_list[0].args, (base,))
         with patch.object(DEPLOY, 'request', side_effect=[
-            (200, switches), (200, b'<html dir="ltr" lang="en">'),
+            (200, storefront), (200, b'<html dir="ltr" lang="en">'),
         ]):
+            self.assertFalse(DEPLOY.storefront_localized(base))
+        with patch.object(DEPLOY, 'request', return_value=(200, storefront.replace(b'<strong>Q', b'<strong>$'))):
             self.assertFalse(DEPLOY.storefront_localized(base))
 
     def test_localization_invalidation_preserves_unrelated_cache(self):
@@ -32,10 +39,38 @@ class DeploymentTests(unittest.TestCase):
             cache = release / 'storage/cache'
             cache.mkdir(parents=True)
             files = [cache / f'cache.{key}.{32 * "a"}.123' for key in ('language', 'currency', 'product')]
+            files.extend((cache / 'cache.setting.0.123', cache / 'cache.setting.123'))
             for path in files:
                 path.touch()
             DEPLOY.invalidate_localization_cache(release)
-            self.assertEqual(list(cache.iterdir()), [files[-1]])
+            self.assertEqual(list(cache.iterdir()), [files[2]])
+
+    @unittest.skipUnless(os.environ.get('OPENCART_ZIP'), 'Set OPENCART_ZIP to exercise the pinned overlay')
+    def test_currency_overlay_replaces_only_the_pinned_controller(self):
+        overlay = DEPLOY.currency_overlay
+        archive = Path(os.environ['OPENCART_ZIP'])
+        overlay.verify_archive(archive)
+        with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(archive) as package:
+            root = Path(directory).resolve()
+            path = root / overlay.CONTROLLER
+            path.parent.mkdir(parents=True)
+            original = package.read('upload/' + overlay.CONTROLLER.as_posix())
+            path.write_bytes(original)
+            path.chmod(0o640)
+            original_mode = path.stat().st_mode
+            self.assertFalse(overlay.is_current(root))
+            overlay.apply(root)
+            self.assertTrue(overlay.is_current(root))
+            expected = original.replace(overlay.UPSTREAM_FALLBACK, overlay.DISPLAY_FALLBACK)
+            self.assertEqual(path.read_bytes(), expected)
+            self.assertEqual(path.stat().st_mode, original_mode)
+            modified_at = path.stat().st_mtime_ns
+            overlay.apply(root)
+            self.assertEqual(path.stat().st_mtime_ns, modified_at)
+            path.write_bytes(b'<?php // unknown local changes\n')
+            with self.assertRaises(ValueError):
+                overlay.apply(root)
+            self.assertEqual(path.read_bytes(), b'<?php // unknown local changes\n')
 
     def test_https_health_retries_timeout_without_accepting_bad_certificate(self):
         final = 'https://node02.example-tailnet.ts.net/'

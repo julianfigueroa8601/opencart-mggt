@@ -1,5 +1,5 @@
 <?php
-/** Add es-cl and GTQ to an OpenCart 4.1.0.4 database without changing defaults.
+/** Add es-cl and GTQ, with Spanish/GTQ display defaults while keeping USD base.
  * CLI: php configure-localization.php check|apply; installer JSON on stdin.
  * Exit 0 ready/applied, 3 missing but repairable, 1 conflict/error.
  */
@@ -164,6 +164,35 @@ try {
                 if ($apply) $db->query('INSERT INTO ' . qi($prefix . 'seo_url') .
                     " (`store_id`,`language_id`,`key`,`value`,`keyword`,`sort_order`) VALUES ($storeId,$languageId,'language','es-cl','es-cl',-2)");
             }
+        }
+    }
+    // Preserve the USD base. Catalog display currency has its own code so the
+    // native settings form does not delete this extension-owned preference.
+    $preferences = [
+        'config_language_catalog' => ['config', 'es-cl'],
+        'config_language_admin' => ['config', 'es-cl'],
+        'config_currency_catalog' => ['opencart_demo_localization', 'GTQ'],
+    ];
+    foreach ($preferences as $key => [$owner, $value]) {
+        $matches = rows($db, 'SELECT `setting_id`,`code`,`value`,`serialized` FROM ' . qi($prefix . 'setting') .
+            " WHERE `store_id`=0 AND `key`='" . $db->real_escape_string($key) . "'" . $suffix);
+        if (count($matches) > 1) throw new DomainException('Duplicate localization preference');
+        if ($matches) {
+            $row = $matches[0];
+            $legacyOwner = $key === 'config_currency_catalog' && $row['code'] === 'config';
+            if ((int)$row['serialized'] !== 0 || ($row['code'] !== $owner && !$legacyOwner))
+                throw new DomainException('Conflicting localization preference');
+            if ($row['value'] !== $value || $row['code'] !== $owner) {
+                $missing[] = $key;
+                if ($apply) $db->query('UPDATE ' . qi($prefix . 'setting') . " SET `code`='" .
+                    $db->real_escape_string($owner) . "', `value`='" . $db->real_escape_string($value) .
+                    "' WHERE `setting_id`=" . (int)$row['setting_id']);
+            }
+        } else {
+            $missing[] = $key;
+            if ($apply) $db->query('INSERT INTO ' . qi($prefix . 'setting') .
+                " (`store_id`,`code`,`key`,`value`,`serialized`) VALUES (0,'" . $db->real_escape_string($owner) .
+                "','" . $db->real_escape_string($key) . "','" . $db->real_escape_string($value) . "',0)");
         }
     }
     $db->commit();

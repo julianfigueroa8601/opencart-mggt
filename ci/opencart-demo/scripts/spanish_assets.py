@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install only the pinned GPL-3.0 Burbuja Spanish language resources."""
+"""Install pinned Burbuja Spanish resources with Guatemala's number format."""
 import argparse
 import hashlib
 import io
@@ -15,6 +15,11 @@ URL = ('https://github.com/burbuja/opencart-spanish/releases/download/'
 SHA256 = 'fb4ee76b89d9bc9603da71060ac03fe7ef7ee930e15d0df1b24c18d513078342'
 CODE = 'es-cl'
 AREAS = ('admin', 'catalog')
+DEFAULT = PurePosixPath('default.php')
+FORMAT = (
+    (b"$_['decimal_point'] = ',';", b"$_['decimal_point'] = '.';"),
+    (b"$_['thousand_point'] = '.';", b"$_['thousand_point'] = ',';"),
+)
 
 
 def destination(path):
@@ -73,8 +78,23 @@ def resources(archive):
     return trees
 
 
+def formatted_resources(archive):
+    trees = resources(archive)
+    previous = {}
+    for area in AREAS:
+        root = PurePosixPath(area, 'language', CODE)
+        data = trees[root][DEFAULT]
+        previous[root] = {DEFAULT: data}
+        for original, replacement in FORMAT:
+            if data.count(original) != 1:
+                raise ValueError(f'Unexpected Spanish number format in {root / DEFAULT}')
+            data = data.replace(original, replacement)
+        trees[root][DEFAULT] = data
+    return trees, previous
+
+
 def verify_archive(archive):
-    resources(archive)
+    formatted_resources(archive)
 
 
 def checked_target(webroot, relative):
@@ -84,31 +104,56 @@ def checked_target(webroot, relative):
     return parent / relative.name
 
 
-def verify_tree(target, tree):
+def verify_tree(target, tree, previous):
     if target.is_symlink() or not target.is_dir():
         raise ValueError(f'Expected a Spanish language tree: {target}')
     found = set()
+    updates = []
     for path in target.rglob('*'):
         if path.is_symlink():
             raise ValueError(f'Unexpected symbolic link in Spanish language resources: {path}')
         if path.is_dir():
             continue
         name = PurePosixPath(path.relative_to(target).as_posix())
-        if name not in tree or not path.is_file() or path.read_bytes() != tree[name]:
+        if name not in tree or not path.is_file():
             raise ValueError(f'Spanish language resource conflict: {path}')
+        data = path.read_bytes()
+        if data != tree[name]:
+            if data != previous.get(name):
+                raise ValueError(f'Spanish language resource conflict: {path}')
+            updates.append((path, data, tree[name]))
         found.add(name)
     if found != set(tree):
         raise ValueError(f'Incomplete Spanish language resources: {target}')
+    return updates
+
+
+def replace_previous(path, previous, formatted):
+    metadata = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(metadata.st_mode) or path.read_bytes() != previous:
+        raise ValueError(f'Spanish language resource changed during installation: {path}')
+    with tempfile.TemporaryDirectory(prefix=f'.{CODE}-', dir=path.parent) as temporary:
+        staged = Path(temporary) / path.name
+        with staged.open('xb') as handle:
+            handle.write(formatted)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name == 'posix':
+            os.chown(staged, -1, metadata.st_gid)
+        staged.chmod(stat.S_IMODE(metadata.st_mode))
+        staged.replace(path)
 
 
 def apply(archive, webroot):
-    """Add complete new trees under the caller's release lock, preserving identical existing trees."""
+    """Add complete trees or adjust the two known original files under the caller's release lock."""
     webroot = webroot.resolve(strict=True)
+    trees, previous = formatted_resources(archive)
     missing = []
-    for relative, tree in resources(archive).items():
+    updates = []
+    for relative, tree in trees.items():
         target = checked_target(webroot, relative)
         if os.path.lexists(target):
-            verify_tree(target, tree)
+            updates.extend(verify_tree(target, tree, previous.get(relative, {})))
         else:
             missing.append((target, tree))
 
@@ -125,12 +170,19 @@ def apply(archive, webroot):
             if os.path.lexists(target):
                 raise ValueError(f'Spanish language tree appeared during installation: {target}')
             staged.rename(target)
+    for path, original, formatted in updates:
+        replace_previous(path, original, formatted)
 
 
-def verify(archive, webroot):
+def verify(archive, webroot, *, allow_previous=False):
+    """Return whether formatting is current. Reject any unrecognized resource."""
     webroot = webroot.resolve(strict=True)
-    for relative, tree in resources(archive).items():
-        verify_tree(checked_target(webroot, relative), tree)
+    trees, previous = formatted_resources(archive)
+    updates = []
+    for relative, tree in trees.items():
+        allowed = previous.get(relative, {}) if allow_previous else {}
+        updates.extend(verify_tree(checked_target(webroot, relative), tree, allowed))
+    return not updates
 
 
 def main():

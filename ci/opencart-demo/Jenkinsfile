@@ -19,6 +19,7 @@ pipeline {
           mkdir -p .artifacts
           curl --fail --location --silent --show-error --retry 3 -o .artifacts/opencart.zip https://github.com/opencart/opencart/releases/download/4.1.0.4/opencart-4.1.0.4.zip
           python3 scripts/verify-package.py .artifacts/opencart.zip
+          python3 scripts/storefront_currency_overlay.py .artifacts/opencart.zip
           spanish_url=$(python3 -c 'from scripts.spanish_assets import URL; print(URL)')
           curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 3 -o .artifacts/spanish.zip "$spanish_url"
           python3 scripts/spanish_assets.py verify-archive .artifacts/spanish.zip
