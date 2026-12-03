@@ -1,0 +1,100 @@
+:root {
+  --brand-ink: #151116;
+  --brand-pink: #e60067;
+  --brand-action: #b80053;
+  --brand-action-hover: #930043;
+  --brand-tint: #fff3f8;
+  --bs-body-color: var(--brand-ink);
+  --bs-link-color: var(--brand-action);
+  --bs-link-hover-color: var(--brand-action-hover);
+  --bs-link-color-rgb: 184, 0, 83;
+  --bs-link-hover-color-rgb: 147, 0, 67;
+  --bs-primary-rgb: 184, 0, 83;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  color: var(--brand-ink);
+}
+
+#top {
+  background: var(--brand-tint);
+  border-bottom-color: #eed6e1;
+  margin-bottom: 0;
+}
+
+#top .list-inline-item > a,
+#top .list-inline-item .dropdown > a,
+#top .list-inline-item .dropdown > span {
+  color: var(--brand-ink);
+}
+
+header > .container > .row {
+  align-items: center;
+  padding-block: 0.85rem;
+}
+
+#logo {
+  margin: 0 0 0.75rem;
+}
+
+#logo img {
+  width: 100%;
+  max-width: 21rem;
+  height: auto;
+  aspect-ratio: 6.1;
+  object-fit: cover;
+  mix-blend-mode: multiply;
+}
+
+#search .btn-lg {
+  text-shadow: none;
+}
+
+#menu {
+  background: var(--brand-ink);
+  border: 1px solid var(--brand-ink);
+  border-bottom: 3px solid var(--brand-pink);
+}
+
+#menu .navbar-nav > li > a:is(:hover, :focus-visible, .show) {
+  background-color: #3b2330;
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--brand-action);
+  --bs-btn-border-color: var(--brand-action);
+  --bs-btn-hover-bg: var(--brand-action-hover);
+  --bs-btn-hover-border-color: var(--brand-action-hover);
+  --bs-btn-active-bg: var(--brand-action-hover);
+  --bs-btn-active-border-color: var(--brand-action-hover);
+  --bs-btn-disabled-bg: var(--brand-action);
+  --bs-btn-disabled-border-color: var(--brand-action);
+  --bs-btn-focus-shadow-rgb: 184, 0, 83;
+}
+
+.product-thumb .button > button:first-child {
+  background: var(--brand-tint);
+  color: var(--brand-action);
+}
+
+.product-thumb .button > button:first-child:is(:hover, :focus-visible) {
+  background: var(--brand-action);
+  color: #fff;
+}
+
+.form-check-input:checked,
+.page-link.active, .active > .page-link {
+  background-color: var(--brand-action);
+  border-color: var(--brand-action);
+}
+
+button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--brand-pink) !important;
+  outline-offset: 2px;
+}
+
+footer {
+  background: var(--brand-ink);
+  border-color: var(--brand-ink);
+  border-top: 3px solid var(--brand-pink);
+}
