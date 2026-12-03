@@ -51,7 +51,8 @@ header > .container > .row {
 }
 
 #menu {
-  background: var(--brand-ink);
+  /* OpenCart puts Bootstrap's important .bg-primary utility on the menu. */
+  background: var(--brand-ink) !important;
   border: 1px solid var(--brand-ink);
   border-bottom: 3px solid var(--brand-pink);
 }
