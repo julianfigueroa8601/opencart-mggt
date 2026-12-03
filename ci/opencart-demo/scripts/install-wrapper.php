@@ -3,6 +3,13 @@
 if (PHP_SAPI !== 'cli' || $argc !== 2) { fwrite(STDERR, "Usage: php install-wrapper.php /absolute/path/upload/install/cli_install.php\n"); exit(2); }
 try {
     $data = json_decode(stream_get_contents(STDIN), true, 32, JSON_THROW_ON_ERROR);
+    require_once __DIR__ . '/target-profile.php';
+    $profile = validate_target_profile($data);
+    $expectedUrl = $data['db_database'] === $profile['live']
+        ? ($data['target'] === 'mggt' ? 'https://modaguzzygt.com/' : null)
+        : 'http://127.0.0.1:18083/';
+    if ($expectedUrl !== null && ($data['http_server'] ?? '') !== $expectedUrl) throw new RuntimeException('Invalid origin');
+    if ($expectedUrl === null && !preg_match('~^https://node02\\.[a-z0-9-]+\\.ts\\.net/$~D', $data['http_server'] ?? '')) throw new RuntimeException('Invalid origin');
     $keys = ['username','email','password','http_server','language','db_hostname','db_username','db_password','db_database','db_port','db_prefix'];
     foreach ($keys as $key) {
         if (!isset($data[$key]) || !is_string($data[$key]) || $data[$key] === '' || str_starts_with($data[$key], '--')) {

@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,11 @@ HEALTH_PATH = '__opencart_demo_health'
 VERSION = '4.1.0.4'
 LIVE_DB = 'opencart_demo'
 REHEARSAL_PREFIX = 'opencart_rehearsal_'
+PROFILES = {
+    'node02': dict(host='node02', live='opencart_demo', prefix='opencart_rehearsal_', label='opencart-node02'),
+    'mggt': dict(host='vmi3807014', live='opencart_demo_mggt', prefix='opencart_mggt_rehearsal_', label='opencart-mggt'),
+}
+TARGET = 'node02'
 EXPECTED_BROWSER_CASES = 22
 EXPECTED_SESSION_CASES = 3
 
@@ -58,6 +64,13 @@ def run(command, **options):
     return subprocess.run(command, cwd=CI, check=True, text=True, **options)
 
 
+def valid_origin(target, url):
+    return (url.scheme == 'https' and url.path == '/' and not url.query and not url.fragment
+            and url.netloc == url.hostname and
+            (bool(re.fullmatch(r'node02\.[a-z0-9-]+\.ts\.net', url.hostname or ''))
+             if target == 'node02' else target == 'mggt' and url.hostname == 'modaguzzygt.com'))
+
+
 def read_settings():
     import grp
 
@@ -75,14 +88,12 @@ def read_settings():
             raise DeployError('Runtime configuration must be root:jenkins-oc 0640')
         settings = json.load(handle)
     url = urlsplit(settings['store_url'])
-    if (settings['target'] != 'node02' or settings['web_group'] != 'opencart-web'
-            or url.scheme != 'https' or url.path != '/' or url.query or url.fragment
-            or not re.fullmatch(r'node02\.[a-z0-9-]+\.ts\.net', url.hostname or '')
-            or url.netloc != url.hostname):
+    if (settings['target'] != TARGET or settings['web_group'] != 'opencart-web'
+            or not valid_origin(TARGET, url)):
         raise DeployError('Unexpected target, web group or canonical HTTPS origin')
     live = settings['database']['live']
     rehearsal = settings['database']['rehearsal']
-    if (live['name'] != LIVE_DB or rehearsal['name_prefix'] != REHEARSAL_PREFIX
+    if (live['name'] != PROFILES[TARGET]['live'] or rehearsal['name_prefix'] != PROFILES[TARGET]['prefix']
             or live['username'] == rehearsal['username']):
         raise DeployError('Live and rehearsal databases must use independent scopes')
     for values, fields in ((live, ('username', 'password')), (rehearsal, ('username', 'password')),
@@ -104,8 +115,10 @@ def preflight():
 
     uid = os.geteuid()
     if (uid == 0 or pwd.getpwuid(uid).pw_name != 'jenkins-oc'
-            or socket.gethostname().split('.')[0] != 'node02'):
-        raise DeployError('Must run as jenkins-oc on node02')
+            or socket.gethostname().split('.')[0] != PROFILES[TARGET]['host']
+            or os.environ.get('TARGET') != TARGET
+            or PROFILES[TARGET]['label'] not in os.environ.get('NODE_LABELS', '').split()):
+        raise DeployError('Target, agent label and local identity must match')
     if grp.getgrnam('opencart-web').gr_gid not in ({os.getegid()} | set(os.getgroups())):
         raise DeployError('Dedicated agent cannot share candidate files with the web worker')
     for directory in (ROOT, ROOT / 'releases'):
@@ -142,7 +155,7 @@ def request(base, path=''):
 
 
 def health(base, role):
-    expected = f'opencart-demo:node02:{role}\n'.encode()
+    expected = f'opencart-demo:{TARGET}:{role}\n'.encode()
     try:
         response = request(base, HEALTH_PATH)
     except (TimeoutError, URLError) as error:
@@ -159,8 +172,23 @@ def expect_absent_publication(store_url):
     # the live database can be initialized or the first pointer activated.
     health(BACKEND_URL, 'final')
     health(store_url, 'final')
-    if request(BACKEND_URL)[0] != 404 or request(store_url)[0] != 404:
-        raise DeployError('Unpublished final vhost must return HTTP 404')
+    if request(BACKEND_URL)[0] != 404:
+        raise DeployError('Unpublished backend must return HTTP 404')
+    if TARGET == 'node02':
+        if request(store_url)[0] != 404:
+            raise DeployError('Unpublished final vhost must return HTTP 404')
+    else:
+        check_original(store_url, include_root=True)
+
+
+def check_original(store_url, include_root=False):
+    expected = {'hola.php': 'ca8f60b2cc7f05837d98b208b57fb6481553fc5f1219d59618fd025002a66f5c'}
+    if include_root:
+        expected[''] = '6faef4d5d777fdcaa653766b0ac8b9ed32d0fd87f7dcd79f02ff524dd1b0eb69'
+    for path, digest in expected.items():
+        code, body = request(store_url, path)
+        if code != 200 or hashlib.sha256(body).hexdigest() != digest:
+            raise DeployError('Original public response changed: ' + (path or '/'))
 
 
 def smoke(base):
@@ -186,7 +214,7 @@ def database_action(operation, values):
 
 
 def installer_input(account, db_name, base, admin):
-    return dict(admin, http_server=base, language='en-gb', db_hostname='127.0.0.1',
+    return dict(admin, target=TARGET, http_server=base, language='en-gb', db_hostname='127.0.0.1',
                 db_port='33306', db_prefix='oc_', db_database=db_name,
                 db_username=account['username'], db_password=account['password'])
 
@@ -377,7 +405,7 @@ def rehearse(settings, package, spanish_zip, report, manifest):
     account = settings['database']['rehearsal']
     admin = {'username': 'demo_test_admin', 'email': 'test-admin@example.invalid',
              'password': 'Test9-' + secrets.token_hex(7)}
-    values = installer_input(account, REHEARSAL_PREFIX + nonce, CANDIDATE_URL, admin)
+    values = installer_input(account, PROFILES[TARGET]['prefix'] + nonce, CANDIDATE_URL, admin)
     if os.path.lexists(release):
         raise DeployError('Random rehearsal release path already exists')
     database_action('create-rehearsal', values)
@@ -413,7 +441,7 @@ def rehearse(settings, package, spanish_zip, report, manifest):
 
 
 def publish(settings, package, spanish_zip, release, manifest):
-    values = installer_input(settings['database']['live'], LIVE_DB, settings['store_url'], settings['admin'])
+    values = installer_input(settings['database']['live'], PROFILES[TARGET]['live'], settings['store_url'], settings['admin'])
     existing_candidate = os.path.lexists(release)
     if not existing_candidate:
         database_action('check-live-empty', values)
@@ -429,6 +457,8 @@ def publish(settings, package, spanish_zip, release, manifest):
     def postcheck():
         smoke(settings['store_url'])
         verify_storefront_localization(settings['store_url'], release)
+        if TARGET == 'mggt':
+            check_original(settings['store_url'])
 
     promotion = load_script('promote-first-linux')
     promotion.publish(ROOT, release, lambda: expect_absent_publication(settings['store_url']), postcheck)
@@ -438,12 +468,14 @@ def publish(settings, package, spanish_zip, release, manifest):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('mode', choices=('verify', 'deploy'))
-    parser.add_argument('target', choices=('node02',))
+    parser.add_argument('target', choices=tuple(PROFILES))
     parser.add_argument('version', choices=(VERSION,))
     parser.add_argument('--zip', required=True, type=Path)
     parser.add_argument('--spanish-zip', required=True, type=Path)
     parser.add_argument('--build-number', required=True)
     args = parser.parse_args()
+    global TARGET
+    TARGET = args.target
     if not re.fullmatch(r'[1-9][0-9]*', args.build_number):
         raise DeployError('Expected numeric Jenkins build number')
     preflight()
@@ -467,9 +499,11 @@ def main():
                     raise DeployError('Existing publication requires explicit migration')
                 health(BACKEND_URL, 'final')
                 health(settings['store_url'], 'final')
-                values = installer_input(settings['database']['live'], LIVE_DB, settings['store_url'], settings['admin'])
+                values = installer_input(settings['database']['live'], PROFILES[TARGET]['live'], settings['store_url'], settings['admin'])
                 install(package, release, values)
                 smoke(settings['store_url'])
+                if TARGET == 'mggt':
+                    check_original(settings['store_url'])
                 if not localization_ready(release, values, spanish_zip):
                     rehearse(settings, package, spanish_zip, report, manifest)
                     apply_localization(release, values, spanish_zip)

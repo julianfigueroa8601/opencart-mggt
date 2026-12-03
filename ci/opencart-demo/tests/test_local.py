@@ -17,6 +17,10 @@ spec.loader.exec_module(inventory)
 
 
 class InventoryTests(unittest.TestCase):
+    def test_closed_target_list(self):
+        self.assertEqual(inventory.validate('mggt')['hostname'], 'modaguzzygt.com')
+        with self.assertRaisesRegex(ValueError, 'invalid TARGET'):
+            inventory.validate('unknown')
     def test_inventory_is_consistent_but_not_ready(self):
         data = inventory.validate('node02')
         self.assertEqual(data['store_url'], 'https://store.example.invalid/')

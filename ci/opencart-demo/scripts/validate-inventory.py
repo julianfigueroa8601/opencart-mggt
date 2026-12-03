@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def validate(target, ready=False):
-    if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', target):
+    if target not in ('node02', 'mggt'):
         raise ValueError('invalid TARGET')
     path = pathlib.Path(os.environ['INVENTORY_FILE']) if os.environ.get('INVENTORY_FILE') else ROOT / 'deploy' / 'targets' / (target + '.example.yml')
     data = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -37,7 +37,7 @@ def validate(target, ready=False):
         if not re.fullmatch(r'[A-Za-z0-9_]+', db['name']) or not re.fullmatch(r'[A-Za-z0-9_]+', db['prefix']):
             raise ValueError('invalid database name or prefix')
         candidate = urlsplit(data['private_candidate_url'])
-        if candidate.scheme != 'https' or candidate.hostname != url.hostname or candidate.path != '/' or candidate.query or candidate.fragment:
+        if (target == 'mggt' and data['private_candidate_url'] != 'http://127.0.0.1:18083/') or (target == 'node02' and (candidate.scheme != 'https' or candidate.hostname != url.hostname or candidate.path != '/' or candidate.query or candidate.fragment)):
             raise ValueError('candidate must use the same HTTPS host and root path')
     return data
 

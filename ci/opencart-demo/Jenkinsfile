@@ -1,18 +1,27 @@
 pipeline {
-  agent { label 'opencart-linux && opencart-node02' }
+  agent none
   options { timestamps(); disableConcurrentBuilds(); timeout(time: 90, unit: 'MINUTES') }
   parameters {
     choice(name: 'MODE', choices: ['validate', 'verify', 'deploy'], description: 'Validación estática, ensayo aislado o primera publicación HTTPS')
-    choice(name: 'TARGET', choices: ['node02'], description: 'Destino autorizado en el inventario')
+    choice(name: 'TARGET', choices: ['node02', 'mggt'], description: 'Destino autorizado')
     choice(name: 'VERSION', choices: ['4.1.0.4'], description: 'Versión aprobada')
   }
   stages {
-    stage('Validar entradas y paquete') {
+    stage('Validar entradas y ejecutar') {
       steps {
-        dir('ci/opencart-demo') {
-          sh '''#!/bin/sh
+        script {
+          def labels = [node02: 'opencart-linux && opencart-node02', mggt: 'opencart-linux && opencart-mggt']
+          if (!(params.MODE in ['validate', 'verify', 'deploy']) || !labels.containsKey(params.TARGET) || params.VERSION != '4.1.0.4') {
+            error('Parámetros no autorizados')
+          }
+          node(labels[params.TARGET]) {
+            try {
+              checkout scm
+              stage('Validar inventario, paquetes y pruebas') {
+                dir('ci/opencart-demo') {
+                  sh '''#!/bin/sh
           set -eu
-          test "$TARGET" = node02
+          case "$TARGET" in node02|mggt) ;; *) exit 1 ;; esac
           test "$VERSION" = 4.1.0.4
           unset INVENTORY_FILE OPENCART_DISPOSABLE_WEBROOT
           python3 scripts/validate-inventory.py "$TARGET"
@@ -24,33 +33,26 @@ pipeline {
           curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 3 -o .artifacts/spanish.zip "$spanish_url"
           python3 scripts/spanish_assets.py verify-archive .artifacts/spanish.zip
           OPENCART_ZIP=.artifacts/opencart.zip OPENCART_SPANISH_ZIP=.artifacts/spanish.zip python3 -m unittest discover -s tests -p 'test_*.py'
-          '''
-        }
-      }
-    }
-    stage('Ensayo aislado o despliegue') {
-      when { expression { params.MODE in ['verify', 'deploy'] } }
-      steps {
-        dir('ci/opencart-demo') {
-          sh '''#!/bin/sh
-          set -eu
-          python3 -u scripts/deploy-node02.py "$MODE" "$TARGET" "$VERSION" \
-            --zip .artifacts/opencart.zip --spanish-zip .artifacts/spanish.zip --build-number "$BUILD_NUMBER"
-          '''
-        }
-      }
-    }
-  }
-  post {
-    always {
-      script {
-        def report = "ci/opencart-demo/test-results/${env.BUILD_NUMBER}/e2e.xml"
-        if (fileExists(report)) {
-          junit testResults: report
-          archiveArtifacts artifacts: report
+                  '''
+                }
+              }
+              if (params.MODE in ['verify', 'deploy']) {
+                stage('Ensayo aislado o despliegue') {
+                  dir('ci/opencart-demo') {
+                    sh '''#!/bin/sh
+                    set -eu
+                    python3 -u scripts/deploy-target.py "$MODE" "$TARGET" "$VERSION" --zip .artifacts/opencart.zip --spanish-zip .artifacts/spanish.zip --build-number "$BUILD_NUMBER"
+                    '''
+                  }
+                }
+              }
+            } finally {
+              def report = "ci/opencart-demo/test-results/${env.BUILD_NUMBER}/e2e.xml"
+              if (fileExists(report)) { junit testResults: report; archiveArtifacts artifacts: report }
+            }
+          }
         }
       }
     }
   }
 }
-

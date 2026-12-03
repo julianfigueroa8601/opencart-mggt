@@ -6,17 +6,19 @@ if (PHP_SAPI !== 'cli' || $argc !== 2) {
 
 try {
     $credentials = json_decode(stream_get_contents(STDIN), true, 32, JSON_THROW_ON_ERROR);
+    require_once __DIR__ . '/target-profile.php';
+    $profile = validate_target_profile($credentials);
     $operation = $argv[1];
     $name = $credentials['db_database'];
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     $db = new mysqli('127.0.0.1', $credentials['db_username'], $credentials['db_password'], '', 33306);
 
-    if ($operation === 'check-live-empty' && $name === 'opencart_demo') {
+    if ($operation === 'check-live-empty' && $name === $profile['live']) {
         $db->select_db($name);
         if ($db->query('SHOW FULL TABLES')->num_rows !== 0) {
             throw new RuntimeException('Live database is not empty');
         }
-    } elseif (preg_match('/^opencart_rehearsal_[a-f0-9]{32}$/D', $name)) {
+    } elseif (preg_match('/^' . preg_quote($profile['prefix'], '/') . '[a-f0-9]{32}$/D', $name)) {
         if ($operation === 'create-rehearsal') {
             $db->query('CREATE DATABASE `' . $name . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
         } elseif ($operation === 'drop-rehearsal') {

@@ -1,0 +1,20 @@
+{
+  "target": "mggt",
+  "hostname": "modaguzzygt.com",
+  "store_url": "https://modaguzzygt.com/",
+  "release_dir": null,
+  "database": {
+    "host": null,
+    "port": 3306,
+    "name": null,
+    "prefix": "oc_"
+  },
+  "credentials": {
+    "ssh": "example-ssh",
+    "database": "example-db",
+    "admin": "example-admin"
+  },
+  "credential_ids_confirmed": false,
+  "agent_access_confirmed": false,
+  "private_candidate_url": "http://127.0.0.1:18083/"
+}

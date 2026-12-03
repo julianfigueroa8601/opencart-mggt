@@ -1,6 +1,6 @@
 # opencart-demo-deploy
 
-Ejecutar desde **Build with Parameters** en el job `opencart-demo-deploy` con `TARGET=node02` y `VERSION=4.1.0.4`. El agente exclusivo es `opencart-node02`, etiquetado `opencart-linux`.
+Ejecutar desde **Build with Parameters** en el job `opencart-demo-deploy` con `TARGET=node02` o `TARGET=mggt` y `VERSION=4.1.0.4`. Los agentes exclusivos son respectivamente `opencart-node02` y `opencart-mggt`, etiquetados también `opencart-linux`. El destino, la identidad local, las etiquetas y el inventario protegido deben coincidir.
 
 | `MODE` | Alcance |
 | --- | --- |
@@ -19,6 +19,8 @@ El catálogo demo almacena los precios base en USD. `config_currency_catalog` se
 Cuando se aplica por primera vez a un sitio ya instalado, `deploy` ensaya primero con otra base y configura la instalación activa después de la aceptación. La actualización conserva precios base, pedidos y traducciones del catálogo. Los reintentos verifican los recursos activos.
 
 ## Contrato del host
+
+Para `mggt`, el origen canónico es `https://modaguzzygt.com/`; Apache sirve los backends loopback en los mismos puertos mediante un pool PHP-FPM aislado. El vhost público conserva `/hola.php` y la ruta ACME. Antes de la primera publicación, la raíz pública y `/hola.php` deben coincidir con las respuestas registradas y el backend final debe devolver 404; ambos marcadores finales deben responder. El postcheck vuelve a comprobar `/hola.php` y revierte el enlace si cambia. La base persistente es `opencart_demo_mggt` y el prefijo descartable `opencart_mggt_rehearsal_`; la configuración privada tiene la misma estructura que el ejemplo de node02, cambiando `target`, URL y nombres de bases. El agente llega al controlador mediante un túnel SSH restringido a loopback. Para detenerlo, detener `opencart-jenkins-agent` en mggt y `opencart-jenkins-tunnel` en node00.
 
 - Agente Linux local `jenkins-oc`, sin sudo, con Python 3, PHP CLI y mysqli, curl, Git, Node.js y npm. `npm ci` usa el lockfile de este repositorio. La instalación de Chromium y de los servicios es responsabilidad del operador.
 - `/srv/opencart-demo` y `releases` pertenecen a `jenkins-oc`. El grupo web `opencart-web` necesita acceso de lectura al código y a la configuración y escritura en las rutas de datos de runtime e imágenes. PHP-FPM usa un worker dedicado y `UMask=0007` para permitir la limpieza del ensayo.

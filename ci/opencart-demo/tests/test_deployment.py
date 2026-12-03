@@ -4,18 +4,48 @@ from pathlib import Path
 from ssl import SSLCertVerificationError
 import tempfile
 import unittest
+import types
+from urllib.parse import urlsplit
 from unittest.mock import patch
 from urllib.error import URLError
 import zipfile
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/deploy-node02.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/deploy-target.py'
 SPEC = importlib.util.spec_from_file_location('deploy_node02', SCRIPT)
 DEPLOY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(DEPLOY)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_origin_and_cross_profile_are_rejected(self):
+        self.assertTrue(DEPLOY.valid_origin('mggt', urlsplit('https://modaguzzygt.com/')))
+        for value in ('http://modaguzzygt.com/', 'https://wrong.example/', 'https://modaguzzygt.com:443/'):
+            self.assertFalse(DEPLOY.valid_origin('mggt', urlsplit(value)))
+
+    @unittest.skipUnless(os.name == 'posix', 'Requires POSIX identity APIs')
+    def test_cross_profile_is_rejected_before_writes(self):
+        with patch.object(DEPLOY, 'TARGET', 'mggt'), patch.object(DEPLOY.os, 'geteuid', return_value=1000), \
+             patch('pwd.getpwuid', return_value=types.SimpleNamespace(pw_name='jenkins-oc')), \
+             patch.object(DEPLOY.socket, 'gethostname', return_value='vmi3807014'), \
+             patch.dict(os.environ, {'TARGET': 'node02', 'NODE_LABELS': 'opencart-linux opencart-mggt'}):
+            with self.assertRaises(DEPLOY.DeployError):
+                DEPLOY.preflight()
+
+    def test_mggt_rejects_wrong_original_and_wrong_health(self):
+        with patch.object(DEPLOY, 'TARGET', 'mggt'):
+            with patch.object(DEPLOY, 'request', side_effect=[
+                (200, b'opencart-demo:mggt:final\n'),
+                (200, b'opencart-demo:node02:final\n'),
+            ]), self.assertRaises(DEPLOY.DeployError):
+                DEPLOY.expect_absent_publication('https://modaguzzygt.com/')
+            with patch.object(DEPLOY, 'request', side_effect=[
+                (200, b'opencart-demo:mggt:final\n'),
+                (200, b'opencart-demo:mggt:final\n'), (404, b''),
+                (200, b'wrong page'),
+            ]), self.assertRaises(DEPLOY.DeployError):
+                DEPLOY.expect_absent_publication('https://modaguzzygt.com/')
+
     def test_localization_requires_anonymous_spanish_and_selected_quetzales(self):
         base = 'https://node02.example-tailnet.ts.net/'
         storefront = (b'<html dir="ltr" lang="es"><span data-code="es-cl"></span>'
